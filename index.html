@@ -1,0 +1,1643 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>무역 CI / PL / 통관 4-Way 자동화 검증 시뮬레이터</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,800;1,9..144,500&family=IBM+Plex+Mono:wght@300;400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap');
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 10% 0%, #F7F1E2 0%, #F4ECD9 40%, #EEE4CB 100%);
+    color: #1A1412;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+  .container { max-width: 1400px; margin: 0 auto; padding: 0 32px; }
+  .header-pad { padding-top: 40px; padding-bottom: 24px; }
+  .label-tiny { font-size: 11px; letter-spacing: 0.35em; text-transform: uppercase; color: #8A7B5E; font-family: 'IBM Plex Mono', monospace; margin-bottom: 12px; }
+  h1.title { font-family: 'Fraunces', serif; font-weight: 800; letter-spacing: -0.02em; font-size: 44px; line-height: 1.1; margin: 0; }
+  h1.title .italic { font-style: italic; font-weight: 500; }
+  .subtitle { margin: 12px 0 0; color: #5A4F3D; font-size: 14px; max-width: 580px; line-height: 1.5; }
+  .flex-between { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; flex-wrap: wrap; }
+  .flex-end { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+
+  .stamp {
+    font-family: 'Fraunces', serif; font-weight: 800; letter-spacing: 0.08em;
+    border: 3px double currentColor; padding: 6px 14px;
+    transform: rotate(-6deg); display: inline-block; opacity: 0.92; font-size: 18px;
+  }
+  .stamp.clear { color: #3D6E4A; }
+  .stamp.review { color: #B8821E; }
+  .stamp.reject { color: #B73A2F; }
+
+  .stat-line { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #6F6554; font-family: 'IBM Plex Mono', monospace; }
+  .stat-line .err { color: #B73A2F; }
+  .stat-line .warn { color: #B8821E; }
+
+  /* 업로드 존 */
+  .dropzone {
+    margin-top: 28px; padding: 22px;
+    border: 2px dashed #B8A988; background: rgba(250,244,227,0.5);
+    transition: all 0.15s; cursor: pointer;
+    display: flex; align-items: center; gap: 20px;
+  }
+  .dropzone:hover, .dropzone.dragover { background: rgba(240,228,196,0.8); border-color: #1A1412; }
+  .dropzone-icon { flex-shrink: 0; width: 56px; height: 56px; background: #1A1412; color: #F7EFD6; display: flex; align-items: center; justify-content: center; }
+  .dropzone-body { flex: 1; min-width: 0; }
+  .dropzone-title { font-family: 'Fraunces', serif; font-size: 17px; font-weight: 600; }
+  .dropzone-hint { margin-top: 4px; font-size: 12px; color: #8A7B5E; font-family: 'IBM Plex Mono', monospace; }
+  .pulse { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+  /* 업로드 상태 표시 (4-slot) */
+  .slot-row {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-top: 10px;
+  }
+  .slot {
+    padding: 6px 10px; border: 1px solid #D4C5A0; background: #FCF6E4;
+    font-size: 10px; font-family: 'IBM Plex Mono', monospace;
+    display: flex; align-items: center; gap: 6px;
+    letter-spacing: 0.08em;
+  }
+  .slot.loaded { background: #E8EDD6; border-color: #3D6E4A; color: #2A4E33; }
+  .slot.loaded .slot-dot { background: #3D6E4A; }
+  .slot-dot { width: 8px; height: 8px; border-radius: 50%; background: #C8B894; flex-shrink: 0; }
+  .slot-label { text-transform: uppercase; letter-spacing: 0.14em; }
+  .slot-name { color: #6F6554; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 시나리오 */
+  .scenario-bar {
+    margin-top: 20px; padding-top: 18px;
+    background-image: linear-gradient(to right, #B8A988 50%, transparent 50%);
+    background-size: 8px 1px; background-repeat: repeat-x; background-position: 0 0;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  }
+  .scenario-label { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #6F6554; font-family: 'IBM Plex Mono', monospace; margin-right: 8px; }
+  .btn {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    padding: 8px 14px; border: 1px solid #B8A988; background: transparent;
+    color: #4A3F2E; cursor: pointer; transition: all 0.15s;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn:hover { background: #F0E4C4; }
+  .btn.active { background: #1A1412; color: #F7EFD6; border-color: #1A1412; }
+
+  /* 레이아웃 */
+  .ci-pl-grid { display: grid; grid-template-columns: 1fr; gap: 24px; margin-top: 24px; }
+  @media (min-width: 1024px) { .ci-pl-grid { grid-template-columns: 1fr 1fr; } }
+  .customs-stack { margin-top: 24px; display: flex; flex-direction: column; gap: 24px; }
+
+  /* 페이퍼 */
+  .paper {
+    background: repeating-linear-gradient(0deg, rgba(184,169,136,0.06) 0 1px, transparent 1px 28px), #FAF4E3;
+    box-shadow: 0 1px 0 #D9C9A3, 0 2px 20px rgba(60,40,10,0.05);
+    padding: 24px;
+  }
+  .paper.customs-paper {
+    background: repeating-linear-gradient(0deg, rgba(30,58,95,0.05) 0 1px, transparent 1px 28px), #F7F4EC;
+    border-top: 3px double #1E3A5F;
+  }
+  .paper-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 16px; padding-bottom: 12px;
+    border-bottom: 2px double #B8A988;
+  }
+  .paper.customs-paper .paper-header { border-bottom-color: #1E3A5F; }
+  .paper-title { display: flex; align-items: center; gap: 8px; }
+  .paper-title h2 { font-family: 'Fraunces', serif; font-weight: 600; font-size: 20px; margin: 0; }
+  .paper-meta { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #8A7B5E; font-family: 'IBM Plex Mono', monospace; }
+  .paper.customs-paper .paper-meta { color: #1E3A5F; }
+
+  /* 폼 필드 */
+  .fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; }
+  .fields-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px 24px; }
+  .field-label { display: block; }
+  .field-caption {
+    font-size: 10px; text-transform: uppercase; color: #6F6554;
+    font-family: 'IBM Plex Sans', sans-serif; letter-spacing: 0.14em; margin-bottom: 4px;
+  }
+  input.field {
+    width: 100%; background: transparent; border: none;
+    border-bottom: 1px dotted #B8A988; padding: 4px 0; font-size: 13px;
+    color: #1A1412; font-family: 'IBM Plex Mono', monospace; outline: none;
+  }
+  input.field:focus { border-bottom-style: solid; }
+
+  /* 테이블 */
+  .items-section { margin-top: 24px; }
+  .items-label { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: #6F6554; font-family: 'IBM Plex Mono', monospace; margin-bottom: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table.items { border-collapse: collapse; width: 100%; }
+  table.items th {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px; font-weight: 500; letter-spacing: 0.16em;
+    text-transform: uppercase; color: #6F6554;
+    padding: 6px 4px; border-bottom: 1px solid #B8A988; text-align: left;
+  }
+  table.items td { padding: 4px 2px; border-bottom: 1px dotted #C8B894; vertical-align: middle; }
+  table.items th.right, table.items td.right { text-align: right; }
+  table.items input {
+    width: 100%; background: transparent; border: none;
+    border-bottom: 1px dotted #B8A988;
+    padding: 2px 4px; font-size: 12px; color: #1A1412;
+    font-family: 'IBM Plex Mono', monospace; outline: none;
+  }
+  table.items input:focus { border-bottom-style: solid; }
+  table.items input.right { text-align: right; }
+
+  .totals-row {
+    margin-top: 16px; padding-top: 12px;
+    border-top: 2px double #B8A988;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .totals-grid {
+    margin-top: 16px; padding-top: 12px;
+    border-top: 2px double #B8A988;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;
+  }
+  .total-label { font-size: 9px; text-transform: uppercase; letter-spacing: 0.14em; color: #6F6554; font-family: 'IBM Plex Mono', monospace; margin-bottom: 4px; }
+  .total-value { display: flex; align-items: baseline; gap: 4px; }
+  .total-value input {
+    width: 100%; background: transparent; border: none;
+    border-bottom: 1px dotted #B8A988;
+    padding: 2px 0; font-size: 14px; color: #1A1412;
+    font-family: 'IBM Plex Mono', monospace; font-weight: 500; text-align: right;
+    outline: none;
+  }
+  .total-value input:focus { border-bottom-style: solid; }
+  .total-value .suf { font-size: 10px; color: #6F6554; font-family: 'IBM Plex Mono', monospace; }
+
+  /* 빈 신고필증 placeholder */
+  .decl-empty {
+    padding: 40px 24px;
+    border: 2px dashed #C0B088;
+    background: rgba(250, 244, 227, 0.4);
+    display: flex; align-items: center; justify-content: center; gap: 14px;
+    color: #7A6E56;
+    text-align: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .decl-empty:hover { background: rgba(240,228,196,0.6); border-color: #1E3A5F; color: #1E3A5F; }
+  .decl-empty-icon { color: #1E3A5F; opacity: 0.6; }
+
+  /* 검증 결과 */
+  .result-section { margin: 32px auto; }
+  .stat-cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 24px; }
+  @media (min-width: 768px) { .stat-cards { grid-template-columns: repeat(4, 1fr); } }
+  .stat-card { padding: 16px; background: #FCF6E4; border: 1px solid #D9C9A3; }
+  .stat-card-label {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.14em;
+    color: #6F6554; font-family: 'IBM Plex Mono', monospace; margin-bottom: 8px;
+  }
+  .stat-card-value { font-family: 'Fraunces', serif; font-weight: 700; font-size: 32px; line-height: 1; }
+
+  .anomaly-box { margin-bottom: 24px; padding: 16px; background: #F8E6E1; border-left: 4px solid #B73A2F; }
+  .anomaly-head { font-size: 10px; text-transform: uppercase; letter-spacing: 0.2em; color: #B73A2F; font-family: 'IBM Plex Mono', monospace; margin-bottom: 8px; }
+  .anomaly-list { list-style: none; padding: 0; margin: 0; }
+  .anomaly-item { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; padding: 4px 0; }
+  .anomaly-item-title { font-weight: 500; }
+  .anomaly-item-detail { font-size: 12px; color: #5A4F3D; }
+
+  .category { margin-bottom: 24px; }
+  .category-head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-bottom: 4px;
+    border-bottom: 1px dashed #B8A988;
+  }
+  .category-name { font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; color: #6F6554; font-family: 'IBM Plex Mono', monospace; margin: 0; }
+  .category-count { margin-left: auto; font-size: 10px; color: #8A7B5E; font-family: 'IBM Plex Mono', monospace; }
+  .check-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  .check-item { display: flex; align-items: flex-start; gap: 12px; padding: 6px 8px; }
+  .check-item.warn { background: #FBF3DE; }
+  .check-item.fail { background: #F8E6E1; }
+  .check-item.info { background: #E0EAF2; }
+  .check-body { flex: 1; min-width: 0; }
+  .check-title { font-size: 14px; color: #1A1412; font-weight: 500; }
+  .check-detail { font-size: 12px; margin-top: 2px; color: #5A4F3D; font-family: 'IBM Plex Mono', monospace; word-break: break-word; }
+  .check-badge {
+    font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase;
+    padding: 2px 8px; border: 1px solid currentColor; font-family: 'IBM Plex Mono', monospace;
+    flex-shrink: 0;
+  }
+  .pass { color: #3D6E4A; }
+  .warn { color: #B8821E; }
+  .fail { color: #B73A2F; }
+  .info { color: #1E3A5F; }
+
+  .conclusion { margin-top: 32px; padding: 16px; display: flex; gap: 12px; align-items: flex-start; }
+  .conclusion.clear { background: #E8EDD6; border-left: 4px solid #3D6E4A; }
+  .conclusion.review { background: #F3E7C4; border-left: 4px solid #B8821E; }
+  .conclusion.reject { background: #F3D8D2; border-left: 4px solid #B73A2F; }
+  .conclusion-title { font-family: 'Fraunces', serif; font-weight: 600; font-size: 15px; }
+  .conclusion-desc { font-size: 12px; margin-top: 4px; color: #5A4F3D; }
+
+  footer.page-foot {
+    padding: 0 32px 40px;
+    font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: #8A7B5E; font-family: 'IBM Plex Mono', monospace;
+    max-width: 1400px; margin: 0 auto;
+  }
+
+  .icon { flex-shrink: 0; display: inline-block; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* ============================================================
+   ICONS
+============================================================ */
+const ICON = {
+  file: `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+  package: `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" y1="22" x2="12" y2="12"/></svg>`,
+  stamp: `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-3-3c-1.66 0-3 1-3 3s1 1.5 1 3.5V13"/></svg>`,
+  scale: `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>`,
+  upload: `<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  sparkles: `<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8-5.8 1.9 5.8 1.9L12 18.4l1.9-5.8 5.8-1.9-5.8-1.9z"/></svg>`,
+  check: `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>`,
+  x: `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>`,
+  warning: `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  info: `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`,
+  hash: `<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></svg>`,
+  building: `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/></svg>`,
+  pkg13: `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 9.4 7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>`,
+  scale13: `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/></svg>`,
+  ship: `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1 .6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M19.38 20A11.6 11.6 0 0 0 21 14l-9-4-9 4c0 2.9.94 5.34 2.81 7.76"/><path d="M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6"/></svg>`,
+  stamp13: `<svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-3-3c-1.66 0-3 1-3 3s1 1.5 1 3.5V13"/></svg>`,
+  anchor: `<svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="3"/><line x1="12" y1="22" x2="12" y2="8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/></svg>`,
+  rotate: `<svg class="icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
+  spreadsheet: `<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></svg>`,
+};
+
+/* ============================================================
+   UTILITIES
+============================================================ */
+const s = (v) => (v === null || v === undefined ? '' : String(v).trim());
+const num = (v) => {
+  if (v === null || v === undefined || v === '') return 0;
+  const n = Number(String(v).replace(/,/g, ''));
+  return isNaN(n) ? 0 : n;
+};
+const approxEq = (a, b, tol = 0.01) => Math.abs(Number(a) - Number(b)) < tol;
+const sumArr = (arr) => arr.reduce((a, v) => a + Number(v || 0), 0);
+const esc = (str) => String(str ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+
+const COUNTRY_CODE_MAP = {
+  'REPUBLIC OF KOREA': 'KR', 'KOREA': 'KR', 'KR': 'KR',
+  'UNITED STATES': 'US', 'UNITED STATES OF AMERICA': 'US', 'U.S.A': 'US', 'USA': 'US', 'US': 'US',
+  'CHINA': 'CN', 'CN': 'CN',
+  'JAPAN': 'JP', 'JP': 'JP',
+};
+const countryCode = (name) => {
+  const u = s(name).toUpperCase().replace(/[.,]/g, '').trim();
+  if (COUNTRY_CODE_MAP[u]) return COUNTRY_CODE_MAP[u];
+  for (const k of Object.keys(COUNTRY_CODE_MAP)) {
+    if (u.includes(k)) return COUNTRY_CODE_MAP[k];
+  }
+  return u.slice(0, 2);
+};
+
+/* ============================================================
+   XLSX 파서 (CI / PL)
+============================================================ */
+function sheetToGrid(ws) {
+  if (!ws) return [];
+  return XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, blankrows: true });
+}
+function findCell(grid, pattern) {
+  const rx = pattern instanceof RegExp ? pattern : new RegExp(pattern, 'i');
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r] || [];
+    for (let c = 0; c < row.length; c++) {
+      if (rx.test(s(row[c]))) return [r, c];
+    }
+  }
+  return null;
+}
+function valueBelowOrRight(grid, labelPattern) {
+  const loc = findCell(grid, labelPattern);
+  if (!loc) return '';
+  const [r, c] = loc;
+  const below = grid[r + 1]?.[c];
+  if (s(below) !== '') return s(below);
+  for (let k = 1; k < 6; k++) {
+    const right = grid[r]?.[c + k];
+    if (s(right) !== '') return s(right);
+  }
+  return '';
+}
+function excelDateToISO(v) {
+  if (!v) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const n = Number(v);
+  if (!isNaN(n) && n > 20000 && n < 80000) {
+    const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  return s(v);
+}
+function parseCISheet(ws) {
+  const g = sheetToGrid(ws);
+  const header = {
+    invoiceNo: valueBelowOrRight(g, /reference\s*no/i),
+    invoiceDate: excelDateToISO(valueBelowOrRight(g, /^date$/i)),
+    shipper: valueBelowOrRight(g, /consignor|exporter|shipper/i),
+    consignee: valueBelowOrRight(g, /consignee|importer/i),
+    portOfLoading: valueBelowOrRight(g, /port of departure|port of loading/i),
+    portOfDischarge: valueBelowOrRight(g, /port of arrival|port of discharge/i),
+    vessel: valueBelowOrRight(g, /vessel.*aircraft|^vessel/i),
+    etd: '', incoterms: valueBelowOrRight(g, /incoterms/i),
+    currency: 'USD', dispatch: valueBelowOrRight(g, /method of dispatch/i),
+    origin: valueBelowOrRight(g, /country of origin/i),
+    destination: valueBelowOrRight(g, /country of final destination/i),
+  };
+  const hdr = findCell(g, /product\s*code/i);
+  const items = [];
+  if (hdr) {
+    const [hr, hc] = hdr;
+    const headerRow = g[hr] || [];
+    // 헤더 정규화: 줄바꿈/연속공백 → 단일공백, 소문자. 셀 값 내 "\n" 으로 인한 매칭 실패 방지.
+    const normH = (v) => s(v).replace(/\s+/g, ' ').toLowerCase();
+    const colOf = (re) => { for (let c = hc; c < headerRow.length; c++) if (re.test(normH(headerRow[c]))) return c; return -1; };
+    const col = { code: hc, desc: colOf(/description/i), volume: colOf(/volume/i), hs: colOf(/hs\s*code/i),
+                  qty: colOf(/^q.?ty\b|^q.?ty\s*\(|quantity/i), unit: -1, unitPrice: colOf(/unit\s*price/i), amount: colOf(/amount/i) };
+    if (col.qty >= 0) col.unit = col.qty + 1;
+    for (let r = hr + 1; r < g.length; r++) {
+      const row = g[r] || [];
+      const first = s(row[col.code]);
+      if (/^total/i.test(first) || /^total/i.test(s(row[col.desc]))) break;
+      if (first === '' && s(row[col.desc]) === '') continue;
+      items.push({
+        productCode: s(row[col.code]), description: s(row[col.desc]),
+        volume: col.volume >= 0 ? s(row[col.volume]) : '',
+        hsCode: col.hs >= 0 ? s(row[col.hs]) : '',
+        qty: num(row[col.qty]),
+        unit: col.unit >= 0 ? s(row[col.unit]) || 'PCS' : 'PCS',
+        unitPrice: num(row[col.unitPrice]), amount: num(row[col.amount]),
+      });
+    }
+  }
+  let totalAmount = 0;
+  const totalLoc = findCell(g, /^total/i);
+  if (totalLoc) {
+    const [tr] = totalLoc;
+    const row = g[tr] || [];
+    const hdr2 = findCell(g, /product\s*code/i);
+    if (hdr2) {
+      const headerRow = g[hdr2[0]] || [];
+      for (let c = 0; c < headerRow.length; c++) {
+        if (/amount/i.test(s(headerRow[c]))) { totalAmount = num(row[c]); break; }
+      }
+    }
+    if (!totalAmount) totalAmount = items.reduce((a, b) => a + b.amount, 0);
+  } else { totalAmount = items.reduce((a, b) => a + b.amount, 0); }
+  return { ...header, items, totalAmount };
+}
+function parsePLSheet(ws) {
+  const g = sheetToGrid(ws);
+  const header = {
+    invoiceNo: valueBelowOrRight(g, /reference\s*no/i),
+    packingDate: excelDateToISO(valueBelowOrRight(g, /^date$/i)),
+    shipper: valueBelowOrRight(g, /consignor|exporter|shipper/i),
+    consignee: valueBelowOrRight(g, /consignee|importer/i),
+    portOfLoading: valueBelowOrRight(g, /port of departure|port of loading/i),
+    portOfDischarge: valueBelowOrRight(g, /port of arrival|port of discharge/i),
+    vessel: valueBelowOrRight(g, /vessel.*aircraft|^vessel/i),
+    etd: '',
+  };
+  const hdr = findCell(g, /product\s*code/i);
+  const items = [];
+  let totalPkgs = 0, totalNw = 0, totalGw = 0, totalCbm = 0, totalPlt = '', totalQty = 0;
+  let parseIssues = [];
+  if (hdr) {
+    const [hr, hc] = hdr;
+    const headerRow = g[hr] || [];
+    // 헤더 정규화: "Q'TY \n(PCS)" 같은 줄바꿈 포함 헤더도 매칭되도록 \s+ → ' ', 소문자화.
+    const normH = (v) => s(v).replace(/\s+/g, ' ').toLowerCase();
+    const colOf = (re) => { for (let c = hc; c < headerRow.length; c++) if (re.test(normH(headerRow[c]))) return c; return -1; };
+    const col = { code: hc, desc: colOf(/description/i),
+      // qty: "Q'TY (PCS)" / "QTY" / "Quantity" 모두 대응 (q 다음 0~1문자 허용, \b 단어경계)
+      qty: colOf(/q.?ty.*pcs|^q.?ty\b|^q.?ty\s*\(|quantity/i),
+      ctn: colOf(/carton|q.?ty.*carton|ctn/i),
+      lot: colOf(/^lot/i), exp: colOf(/^exp/i),
+      nw: colOf(/net.?weight|^n\.?w\.?/i), gw: colOf(/gross.?weight|^g\.?w\.?/i),
+      cbm: colOf(/cbm|m³|㎥|measur|dims/i) };
+    if (col.qty < 0) parseIssues.push({ type: 'error', title: 'PL 수량 컬럼 인식 실패', detail: `헤더행: [${headerRow.map(s).filter(x=>x).join(' | ')}]` });
+    if (col.ctn < 0) parseIssues.push({ type: 'error', title: 'PL 포장수량 컬럼 인식 실패', detail: '' });
+    for (let r = hr + 1; r < g.length; r++) {
+      const row = g[r] || [];
+      const first = s(row[col.code]);
+      if (/^total/i.test(first) || /^total/i.test(s(row[col.desc]))) {
+        totalQty = col.qty >= 0 ? num(row[col.qty]) : 0;
+        totalPkgs = col.ctn >= 0 ? num(row[col.ctn]) : 0;
+        totalNw = col.nw >= 0 ? num(row[col.nw]) : 0;
+        totalGw = col.gw >= 0 ? num(row[col.gw]) : 0;
+        totalCbm = col.cbm >= 0 ? num(row[col.cbm]) : 0;
+        if (col.lot >= 0) totalPlt = s(row[col.lot]) || s(row[col.lot + 1]);
+        break;
+      }
+      if (first === '' && s(row[col.desc]) === '') continue;
+      items.push({
+        productCode: s(row[col.code]), description: s(row[col.desc]),
+        qty: num(row[col.qty]),
+        unit: col.qty >= 0 ? s(row[col.qty + 1]) || 'PCS' : 'PCS',
+        pkgs: col.ctn >= 0 ? num(row[col.ctn]) : 0,
+        pkgType: col.ctn >= 0 ? s(row[col.ctn + 1]) || 'CT' : 'CT',
+        lot: col.lot >= 0 ? s(row[col.lot]) : '',
+        exp: col.exp >= 0 ? s(row[col.exp]) : '',
+        netWeight: col.nw >= 0 ? num(row[col.nw]) : 0,
+        grossWeight: col.gw >= 0 ? num(row[col.gw]) : 0,
+        cbm: col.cbm >= 0 ? num(row[col.cbm]) : 0,
+      });
+    }
+  }
+  return { ...header, items, totalQty, totalPkgs, totalNetWeight: totalNw, totalGrossWeight: totalGw, totalCbm, palletInfo: totalPlt, _parseIssues: parseIssues };
+}
+function parseWorkbook(arrayBuffer) {
+  const wb = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
+  const names = wb.SheetNames;
+  let ciName = names.find((n) => /commercial|invoice|\bci\b/i.test(n));
+  let plName = names.find((n) => /packing|\bpl\b/i.test(n));
+  for (const n of names) {
+    const grid = sheetToGrid(wb.Sheets[n]);
+    const first5 = grid.slice(0, 5).flat().map(s).join(' ');
+    if (!ciName && /commercial\s*invoice/i.test(first5)) ciName = n;
+    if (!plName && /packing\s*list/i.test(first5)) plName = n;
+  }
+  if (!ciName || !plName) throw new Error(`시트 자동 인식 실패. 시트: [${names.join(', ')}]`);
+  const ci = parseCISheet(wb.Sheets[ciName]);
+  const pl = parsePLSheet(wb.Sheets[plName]);
+  const anomalies = [...(pl._parseIssues || [])];
+  delete pl._parseIssues;
+  for (const n of names) {
+    if (n === ciName || n === plName) continue;
+    const grid = sheetToGrid(wb.Sheets[n]);
+    const flat = grid.flat().map(s).join(' | ');
+    if (/#REF!/.test(flat)) anomalies.push({ type: 'error', title: `${n} 시트 #REF! 수식 오류`, detail: '참조가 끊긴 셀이 있습니다.' });
+    if (/BISMAYAH|UMM QASR|\bIRAQ\b|HANWHA E&C/i.test(flat)) anomalies.push({ type: 'error', title: `${n} 시트에 타 선적 정보 잔존`, detail: '템플릿 재사용 시 이전 데이터 삭제 누락.' });
+  }
+  return { ci, pl, meta: { ciSheet: ciName, plSheet: plName, anomalies } };
+}
+
+/* ============================================================
+   PDF 파서 (수출/수입신고필증)
+============================================================ */
+async function extractPdfText(arrayBuffer) {
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  let fullText = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    fullText += content.items.map((it) => it.str).join(' ') + '\n';
+  }
+  return fullText;
+}
+
+function detectDeclarationType(text) {
+  if (/수출신고필증/.test(text)) return '수출';
+  if (/수입신고필증/.test(text)) return '수입';
+  return null;
+}
+
+// 신고필증 품목 행을 모두 추출 (다품목 을지 포함).
+// PDF.js 가 주는 텍스트 순서에 무관하게 "수량 (단위) 단가 금액" 조합을 전역 탐색.
+// 단위는 품목용(PC/PCS/EA/SET/BOX/BTL/BAG/CT/KT/UN)으로 제한해 (KG)(GT)(FOB)(USD) 등 오매칭 차단.
+// Product Code 는 (NO.NN) 마커로 구분된 섹션 안에서만 탐색하여 헤더 오염(구매자부호·송품장부호 등) 차단.
+function parseDeclarationItems(text) {
+  const items = [];
+  const itemPattern = /([\d,]+)\s+\((PC|PCS|EA|SET|BOX|BTL|BAG|CT|KT|UN|UNIT)\)\s+([\d.]+)\s+([\d,.]+)/gi;
+  const itemMatches = [...text.matchAll(itemPattern)];
+  const noMarkers = [...text.matchAll(/\(NO\.\s*(\d+)\)/gi)];
+
+  for (const m of itemMatches) {
+    const qty = Number(m[1].replace(/,/g, ''));
+    const unitPrice = Number(m[3]);
+    const amount = Number(m[4].replace(/,/g, ''));
+    // 단가 × 수량 ≈ 금액 (오차 2% 이내) - 이상 매치 필터
+    if (qty * unitPrice > 0 && Math.abs(qty * unitPrice - amount) / (qty * unitPrice) > 0.02) continue;
+
+    // 이 품목이 어느 (NO.NN) 섹션에 속하는지 판단
+    let prevNoIdx = -1;
+    for (let i = 0; i < noMarkers.length; i++) {
+      if (noMarkers[i].index < m.index) prevNoIdx = i;
+    }
+    const nextNoIdx = prevNoIdx + 1;
+    const sectionStart = prevNoIdx >= 0 ? noMarkers[prevNoIdx].index : Math.max(0, m.index - 300);
+    const sectionEnd = nextNoIdx < noMarkers.length ? noMarkers[nextNoIdx].index : text.length;
+    const section = text.slice(sectionStart, sectionEnd);
+
+    // 섹션 내 첫 Product Code 찾기 (3+글자 + 2+숫자). 끝 \b 제거로 "GLMX107PEEL" 처럼 글자 바로 붙은 형태도 매칭.
+    // 회사명/통화 프리픽스(BRAND501·USBRAND50001·USD1234 등) 제외.
+    let productCode = '';
+    for (const cm of section.matchAll(/\b([A-Z]{3,}\d{2,})/g)) {
+      const cand = cm[1];
+      if (/^(USD|EUR|JPY|KRW|GBP|CNY|HKD|SGD|AUD|USBRAND|BRAND)\d/i.test(cand)) continue;
+      productCode = cand;
+      break;
+    }
+
+    items.push({
+      no: prevNoIdx >= 0 ? Number(noMarkers[prevNoIdx][1]) : items.length + 1,
+      productCode, qty, unit: m[2], unitPrice, amount,
+    });
+  }
+  return items;
+}
+
+function parseDeclaration(rawText, type) {
+  const text = rawText.replace(/\s+/g, ' ').trim();
+  const ext = (pattern, group = 1) => {
+    const m = text.match(pattern);
+    return m ? s(m[group]) : '';
+  };
+  const extNum = (pattern, group = 1) => { const v = ext(pattern, group); return v ? Number(v.replace(/,/g, '')) : 0; };
+
+  // 다품목 추출 (단건 PDF 도 1행짜리 배열로 처리)
+  const items = parseDeclarationItems(text);
+  const sumQty = items.reduce((a, x) => a + x.qty, 0);
+  const sumAmount = items.reduce((a, x) => a + x.amount, 0);
+
+  const common = {
+    docType: type,
+    declNo: ext(/신고번호[\s\S]{0,80}?(\d{5}-\d{2}-\d{6,}[A-Z]?)/),
+    declDate: ext(/신고일자[\s\S]{0,80}?(\d{4}-\d{2}-\d{2})/),
+    processDate: ext(/신고수리일자[\s\S]{0,80}?(\d{4}[-/]\d{2}[-/]\d{2})/).replace(/\//g, '-'),
+    declarant: ext(/신고자\s+(\S.{0,30}?)(?=\s+\d|\s+신고번호)/),
+    hsCode: ext(/세번부호\s+([\d.-]+)/),
+    invoiceNo: ext(/송품장부호\s+(\S+?)(?=\s+[\d⓪⓴]|$)/),
+    origin: ext(/원산지\s+([A-Z]{2})/),
+    netWeight: extNum(/순중량\s+([\d,.]+)\s*\(KG\)/),
+    grossWeight: extNum(/총중량\s+([\d,.]+)\s*\(KG\)/),
+    packages: extNum(/(?:총)?포장갯수(?:\(종류\))?[\s\S]{0,20}?(\d+)\s*\(/),
+    packageType: ext(/(?:총)?포장갯수(?:\(종류\))?[\s\S]{0,20}?\d+\s*\(([A-Z]+)\)/),
+    productName: ext(/품\s*명\s+([A-Z][A-Z\s.]+?)(?=\s+\d+\s*(?:상표|거래))/),
+    tradeName: ext(/거래품명\s+(.+?)(?=\s+\d+\s*모델|\s+30\s*모델)/),
+    // 품목 리스트 + 합계 (validator 가 items 우선 사용; 구버전 호환 위해 스칼라도 유지)
+    items,
+    productCode: items[0]?.productCode || '',
+    qty: sumQty,
+    unit: items[0]?.unit || 'PC',
+    unitPrice: items[0]?.unitPrice || 0,
+    amount: sumAmount,
+    currency: 'USD',
+    freight: extNum(/운임\s*\(?￦?\)?\s+([\d,]+)/),
+    insurance: extNum(/보험료\s*\(?￦?\)?\s+([\d,]+)/),
+    paymentIncoterm: ext(/결제금액\s+([A-Z]+)-[A-Z]+-[\d,.]+/),
+    paymentCurrency: ext(/결제금액\s+[A-Z]+-([A-Z]+)-[\d,.]+/),
+    paymentAmount: extNum(/결제금액\s+[A-Z]+-[A-Z]+-([\d,.]+)/),
+  };
+
+  if (type === '수출') {
+    return {
+      ...common,
+      shipper: ext(/수\s*출\s*화\s*주\s+(.+?)\s+\(통관고유부호\)/),
+      manufacturer: ext(/제\s*조\s*자\s+(.+?)\s+\(통관고유부호\)/),
+      buyer: ext(/구\s*매\s*자\s+(.+?)\s+\(구매자부호\)/),
+      destCountry: ext(/목적국\s+([A-Z]{2})/),
+      portOfLoading: ext(/적재항\s+([A-Z]{3,})/),
+      loadingDeadline: ext(/적재의무기한[\s\S]{0,30}?(\d{4}[-/]\d{2}[-/]\d{2})/).replace(/\//g, '-'),
+      fobUsd: extNum(/신고가격\s*\(FOB\)[\s\S]{0,30}?\$\s*([\d,.]+)/),
+      fobKrw: extNum(/신고가격\s*\(FOB\)[\s\S]{0,80}?￦\s*([\d,]+)/),
+    };
+  } else {
+    return {
+      ...common,
+      importer: ext(/수\s*입\s*자\s+(.+?)\s+\(통관고유부호\)/),
+      taxPayer: ext(/납세의무자\s+(.+?)\s+\(통관고유부호\)/),
+      supplier: ext(/해외거래처\s+(.+?)(?=\s+\(|\s+\d+)/),
+      fromCountry: ext(/(?:공급국|수출국)\s+([A-Z]{2})/),
+      portOfEntry: ext(/(?:입항지|입항장소)\s+([A-Z]{3,})/),
+      blNo: ext(/B\/?L\s*\(?AWB\)?\s*번호\s+(\S+)/),
+      cifKrw: extNum(/과세가격\s*\(?CIF\)?[\s\S]{0,80}?￦\s*([\d,]+)/),
+      cifUsd: extNum(/과세가격\s*\(?CIF\)?[\s\S]{0,30}?\$\s*([\d,.]+)/),
+      customsDuty: extNum(/관세[\s\S]{0,30}?([\d,]+)/),
+      vat: extNum(/부가세[\s\S]{0,30}?([\d,]+)/),
+    };
+  }
+}
+
+async function handlePdfFile(file) {
+  const buf = await file.arrayBuffer();
+  const text = await extractPdfText(buf);
+  if (!text.trim()) throw new Error('PDF에서 텍스트를 추출할 수 없습니다. 스캔본일 수 있습니다 (OCR 필요).');
+  const type = detectDeclarationType(text);
+  if (!type) throw new Error('수출/수입신고필증이 아닌 PDF입니다.');
+  return { type, data: parseDeclaration(text, type) };
+}
+
+/* ============================================================
+   SCENARIOS
+============================================================ */
+const buildClean = () => ({
+  ci: {
+    invoiceNo: 'INV-2026-0815', invoiceDate: '2026-04-10',
+    shipper: 'HANKOOK TRADING CO., LTD.', consignee: 'ATLAS GLOBAL IMPORTS LLC',
+    portOfLoading: 'BUSAN, KOREA', portOfDischarge: 'LOS ANGELES, USA',
+    vessel: 'HMM OSLO 025E', etd: '2026-04-18',
+    incoterms: 'FOB', currency: 'USD', dispatch: 'SEA',
+    origin: 'REPUBLIC OF KOREA', destination: 'UNITED STATES',
+    items: [
+      { productCode: 'P-DEV-13', hsCode: '8471.30', description: 'PORTABLE DIGITAL DEVICE 13"', volume: '', qty: 300, unit: 'PCS', unitPrice: 420, amount: 126000 },
+      { productCode: 'P-HPH-01', hsCode: '8518.30', description: 'WIRELESS HEADPHONE SET', volume: '', qty: 500, unit: 'PCS', unitPrice: 58, amount: 29000 },
+    ], totalAmount: 155000,
+  },
+  pl: {
+    invoiceNo: 'INV-2026-0815', packingDate: '2026-04-10',
+    shipper: 'HANKOOK TRADING CO., LTD.', consignee: 'ATLAS GLOBAL IMPORTS LLC',
+    portOfLoading: 'BUSAN, KOREA', portOfDischarge: 'LOS ANGELES, USA',
+    vessel: 'HMM OSLO 025E', etd: '2026-04-18',
+    items: [
+      { productCode: 'P-DEV-13', description: 'PORTABLE DIGITAL DEVICE 13"', qty: 300, unit: 'PCS', pkgs: 30, pkgType: 'CTNS', lot: '', exp: '', netWeight: 450, grossWeight: 510, cbm: 3.6 },
+      { productCode: 'P-HPH-01', description: 'WIRELESS HEADPHONE SET', qty: 500, unit: 'PCS', pkgs: 25, pkgType: 'CTNS', lot: '', exp: '', netWeight: 125, grossWeight: 150, cbm: 2.0 },
+    ], totalPkgs: 55, totalNetWeight: 575, totalGrossWeight: 660, totalCbm: 5.6, palletInfo: '',
+  },
+  exp: null, imp: null,
+});
+
+// BRAND501 실제 케이스 — 업로드하신 xlsx + PDF 기반
+const buildRealBrand = () => ({
+  ci: {
+    invoiceNo: 'US260123-IVT-A_4', invoiceDate: '2026-04-21',
+    shipper: 'BRAND501 Corp.', consignee: 'BRAND501 US Corp.',
+    portOfLoading: 'Any Sea/Airport in KOREA', portOfDischarge: 'Any Sea/Airport in UNITED STATES',
+    vessel: '', etd: '', incoterms: 'DDP', currency: 'USD', dispatch: 'AIR',
+    origin: 'REPUBLIC OF KOREA', destination: 'UNITED STATES OF AMERICA',
+    items: [{
+      productCode: 'GLMX151', hsCode: '', // 실제 CI에서 빈칸
+      description: 'Dr. Melaxin CACTOX PORE RELIEF JELLY TONER PAD 170ml 60ea(Global)',
+      volume: '170ml', qty: 5040, unit: 'PCS', unitPrice: 2.47, amount: 12448.8,
+    }], totalAmount: 12448.8,
+  },
+  pl: {
+    invoiceNo: 'US260123-IVT-A_4', packingDate: '2026-04-21',
+    shipper: 'BRAND501 Corp.', consignee: 'BRAND501 US Corp.',
+    portOfLoading: 'Any Sea/Airport in KOREA', portOfDischarge: 'Any Sea/Airport in UNITED STATES',
+    vessel: '', etd: '',
+    items: Array.from({ length: 7 }, (_, i) => ({
+      productCode: 'GLMX151', description: 'Dr. Melaxin CACTOX PORE RELIEF JELLY TONER PAD 170ml 60ea(Global)',
+      qty: 720, unit: 'PCS', pkgs: 24, pkgType: 'CT',
+      lot: i < 3 ? '10' : '', exp: '', netWeight: 240, grossWeight: 255, cbm: 0,
+    })),
+    totalPkgs: 168, totalNetWeight: 1680, totalGrossWeight: 1785, totalCbm: 0, palletInfo: '7 PLT',
+  },
+  exp: {
+    docType: '수출',
+    declNo: '12917-26-600295X', declDate: '2026-01-23', processDate: '2026-01-23',
+    loadingDeadline: '2026-02-23',
+    declarant: '장백관세사무소 김영태',
+    shipper: '주식회사 브랜드오공일',
+    manufacturer: '(주)코스메카코리아',
+    buyer: 'BRAND501 US CORP',
+    destCountry: 'US', portOfLoading: 'ICN',
+    hsCode: '3304.99-9000', invoiceNo: 'US260123-IVT-A_4', origin: 'KR',
+    productName: 'OTHER MAKE-UP PREPARATIONS',
+    tradeName: 'DR. MELAXIN CACTOX PORE RELIEF JELLY TONER PAD',
+    productCode: 'GLMX151',
+    qty: 5040, unit: 'PC', unitPrice: 2.47, amount: 12448.8, currency: 'USD',
+    netWeight: 1680.0, grossWeight: 1785.0, packages: 7, packageType: 'GT',
+    freight: 2499000, insurance: 0,
+    paymentIncoterm: 'DDP', paymentCurrency: 'USD', paymentAmount: 12448.80,
+    fobUsd: 10746, fobKrw: 15775340,
+  },
+  imp: null,
+});
+
+const SCENARIOS = {
+  clean: { label: '정상 거래', desc: '정상 케이스 (CI+PL)', build: buildClean },
+  real:  { label: '실제 케이스 · BRAND501', desc: 'CI+PL+수출신고필증 3-way', build: buildRealBrand },
+  hsGap: {
+    label: 'HS 공란 → 필증 확정', desc: 'CI에 HS 공란, 수출신고필증으로 보완',
+    build: () => { const d = buildRealBrand(); return d; }, // alias
+  },
+  qty:   { label: '수량 3-way 불일치', desc: '신고필증 수량이 CI/PL과 다름',
+           build: () => { const d = buildRealBrand(); d.exp.qty = 4900; return d; } },
+  fob:   { label: 'FOB 가액 재계산 오류', desc: 'DDP − 운임 ≠ FOB',
+           build: () => { const d = buildRealBrand(); d.exp.freight = 1000000; return d; } },
+  deadline: { label: '적재기한 임박/경과', desc: '적재의무기한 관련 경고',
+           build: () => { const d = buildRealBrand(); d.exp.loadingDeadline = '2025-12-31'; return d; } },
+};
+
+/* ============================================================
+   VALIDATION
+============================================================ */
+const SEV = { ERROR: 'error', WARN: 'warn', PASS: 'pass', INFO: 'info' };
+
+function validate(data) {
+  const { ci, pl, exp, imp } = data;
+  const out = [];
+  const push = (category, title, severity, detail) => out.push({ category, title, severity, detail });
+
+  // ===== 헤더 (CI ↔ PL) =====
+  push('헤더', 'Reference No. (송장번호) 일치',
+    s(ci.invoiceNo).toUpperCase() === s(pl.invoiceNo).toUpperCase() ? SEV.PASS : SEV.ERROR,
+    `CI: ${ci.invoiceNo || '(빈칸)'} / PL: ${pl.invoiceNo || '(빈칸)'}`);
+  push('헤더', 'Shipper 일치',
+    s(ci.shipper).toUpperCase() === s(pl.shipper).toUpperCase() ? SEV.PASS : SEV.ERROR,
+    `CI: ${ci.shipper} / PL: ${pl.shipper}`);
+  push('헤더', 'Consignee 일치',
+    s(ci.consignee).toUpperCase() === s(pl.consignee).toUpperCase() ? SEV.PASS : SEV.ERROR,
+    `CI: ${ci.consignee} / PL: ${pl.consignee}`);
+  push('헤더', 'Port of Loading 일치',
+    s(ci.portOfLoading).toUpperCase() === s(pl.portOfLoading).toUpperCase() ? SEV.PASS : SEV.ERROR,
+    `CI: ${ci.portOfLoading} / PL: ${pl.portOfLoading}`);
+  push('헤더', 'Port of Discharge 일치',
+    s(ci.portOfDischarge).toUpperCase() === s(pl.portOfDischarge).toUpperCase() ? SEV.PASS : SEV.ERROR,
+    `CI: ${ci.portOfDischarge} / PL: ${pl.portOfDischarge}`);
+
+  // ===== 품목 (Product Code 기반) =====
+  const groupBy = (items, key) => {
+    const m = {};
+    for (const it of items) { const k = s(it[key]).toUpperCase(); if (!k) continue; (m[k] = m[k] || []).push(it); }
+    return m;
+  };
+  const ciGroup = groupBy(ci.items, 'productCode');
+  const plGroup = groupBy(pl.items, 'productCode');
+  const ciCodes = Object.keys(ciGroup);
+  const plCodes = Object.keys(plGroup);
+
+  push('품목', '고유 Product Code 수 일치',
+    ciCodes.length === plCodes.length ? SEV.PASS : SEV.ERROR,
+    `CI: ${ciCodes.length} [${ciCodes.join(',')}] / PL: ${plCodes.length} [${plCodes.join(',')}]`);
+
+  for (const code of ciCodes) {
+    const ciItems = ciGroup[code];
+    const plItems = plGroup[code];
+    const cat = `품목 · ${code}`;
+    push(cat, 'PL에 동일 Product Code 존재',
+      plItems && plItems.length > 0 ? SEV.PASS : SEV.ERROR,
+      plItems ? `PL ${plItems.length}개 행` : 'PL에서 미발견');
+    if (!plItems) continue;
+
+    const hs = ciItems[0].hsCode;
+    push(cat, 'CI HS Code 기재',
+      s(hs) !== '' ? SEV.PASS : SEV.ERROR,
+      s(hs) !== '' ? `HS: ${hs}` : 'CI의 HS Code 빈칸 (수출신고필증이 있다면 교차참조)');
+
+    const ciQty = sumArr(ciItems.map(x => x.qty));
+    const plQty = sumArr(plItems.map(x => x.qty));
+    push(cat, '수량 합계 일치 (CI = ΣPL)',
+      ciQty === plQty ? SEV.PASS : SEV.ERROR,
+      `CI: ${ciQty} / PL: ${plQty} (PL ${plItems.length}행)`);
+
+    const expected = sumArr(ciItems.map(x => Number(x.qty) * Number(x.unitPrice)));
+    const reported = sumArr(ciItems.map(x => Number(x.amount)));
+    push(cat, '금액 재계산 (Qty × UP)',
+      approxEq(expected, reported, 0.5) ? SEV.PASS : SEV.ERROR,
+      `예상: ${expected.toFixed(2)} / 기재: ${reported.toFixed(2)}`);
+
+    plItems.forEach((p, i) => {
+      if (p.netWeight > 0 || p.grossWeight > 0) {
+        push(cat, `PL 행#${i + 1} N.W. ≤ G.W.`,
+          Number(p.netWeight) <= Number(p.grossWeight) ? SEV.PASS : SEV.ERROR,
+          `NW: ${p.netWeight}kg / GW: ${p.grossWeight}kg`);
+      }
+    });
+  }
+
+  // ===== 합계 =====
+  const sumCiAmount = sumArr(ci.items.map(x => x.amount));
+  push('합계', 'CI 총액 일치',
+    approxEq(sumCiAmount, ci.totalAmount, 0.5) ? SEV.PASS : SEV.ERROR,
+    `품목합: ${sumCiAmount.toFixed(2)} / 기재: ${Number(ci.totalAmount).toFixed(2)}`);
+  const sumPlQty = sumArr(pl.items.map(x => x.qty));
+  push('합계', 'PL 수량 행합 vs 기재 TOTAL',
+    Number(pl.totalQty || 0) === sumPlQty && sumPlQty > 0 ? SEV.PASS : SEV.ERROR,
+    `행합: ${sumPlQty} (${pl.items.length}행) / TOTAL: ${pl.totalQty || '(미기재)'}`);
+  const sumPkgs = sumArr(pl.items.map(x => x.pkgs));
+  push('합계', 'PL 포장수량 합',
+    Number(pl.totalPkgs) === sumPkgs ? SEV.PASS : SEV.ERROR,
+    `행합: ${sumPkgs} / 기재: ${pl.totalPkgs}`);
+  const sumNw = sumArr(pl.items.map(x => x.netWeight));
+  push('합계', 'PL 순중량 합',
+    approxEq(sumNw, pl.totalNetWeight, 0.05) ? SEV.PASS : SEV.ERROR,
+    `행합: ${sumNw.toFixed(2)}kg / 기재: ${Number(pl.totalNetWeight).toFixed(2)}kg`);
+  const sumGw = sumArr(pl.items.map(x => x.grossWeight));
+  push('합계', 'PL 총중량 합',
+    approxEq(sumGw, pl.totalGrossWeight, 0.05) ? SEV.PASS : SEV.ERROR,
+    `행합: ${sumGw.toFixed(2)}kg / 기재: ${Number(pl.totalGrossWeight).toFixed(2)}kg`);
+
+  // ===== 수출신고필증 교차 (3-way) =====
+  if (exp) {
+    validateExport(exp, ci, pl, push);
+  }
+
+  // ===== 수입신고필증 교차 (4-way) =====
+  if (imp) {
+    validateImport(imp, ci, pl, push);
+  }
+
+  return out;
+}
+
+function validateExport(exp, ci, pl, push) {
+  const cat = '통관 · 수출신고필증';
+  push(cat, '송품장부호 ↔ CI/PL Invoice No.',
+    s(exp.invoiceNo) === s(ci.invoiceNo) && s(exp.invoiceNo) === s(pl.invoiceNo) ? SEV.PASS : SEV.ERROR,
+    `신고필증: ${exp.invoiceNo} / CI: ${ci.invoiceNo} / PL: ${pl.invoiceNo}`);
+
+  // HS Code
+  const hsValid = /^\d{4}[.-]?\d{2}[.-]?\d{0,4}$/.test(exp.hsCode);
+  push(cat, 'HS Code 형식 유효 (관세청 10자리)',
+    hsValid ? SEV.PASS : SEV.ERROR,
+    exp.hsCode || '(빈칸)');
+
+  const ciHs = ci.items[0]?.hsCode;
+  if (!ciHs && exp.hsCode) {
+    push(cat, 'CI HS 공란 보완 (신고필증으로 확정)', SEV.INFO,
+      `CI에 HS가 빈칸이었으나 수출신고필증에서 ${exp.hsCode} 로 확정됨`);
+  } else if (ciHs && exp.hsCode) {
+    const hs6Ci = ciHs.replace(/[.-]/g, '').slice(0, 6);
+    const hs6Ex = exp.hsCode.replace(/[.-]/g, '').slice(0, 6);
+    push(cat, 'HS Code 6자리(국제공통) 일치',
+      hs6Ci === hs6Ex ? SEV.PASS : SEV.ERROR,
+      `CI: ${ciHs} (${hs6Ci}) / 신고필증: ${exp.hsCode} (${hs6Ex})`);
+  }
+
+  // 수량 3-way (다품목 합계로 비교)
+  const ciQty = sumArr(ci.items.map(x => x.qty));
+  const plQty = sumArr(pl.items.map(x => x.qty));
+  const expQty = (exp.items && exp.items.length > 0) ? sumArr(exp.items.map(x => x.qty)) : Number(exp.qty || 0);
+  const expItemCountLabel = exp.items && exp.items.length > 1 ? ` (${exp.items.length}품목 합산)` : '';
+  push(cat, '수량 3-way 일치 (CI = PL = 수출)' + expItemCountLabel,
+    ciQty === plQty && plQty === expQty ? SEV.PASS : SEV.ERROR,
+    `CI: ${ciQty} / PL: ${plQty} / 수출: ${expQty}`);
+
+  // 단가: 다품목이면 Product Code 로 매칭, 단품목이면 기존 방식
+  if (exp.items && exp.items.length > 0) {
+    for (const ciItem of ci.items) {
+      const pc = s(ciItem.productCode).toUpperCase();
+      if (!pc) continue;
+      const expItem = exp.items.find(e => s(e.productCode).toUpperCase() === pc);
+      if (!expItem) {
+        push(cat, `품목 매칭 (${ciItem.productCode})`, SEV.ERROR,
+          `CI에 있지만 신고필증에 없음. 신고필증 품목: [${exp.items.map(e => e.productCode).join(', ')}]`);
+        continue;
+      }
+      push(cat, `수량 일치 · ${ciItem.productCode}`,
+        ciItem.qty === expItem.qty ? SEV.PASS : SEV.ERROR,
+        `CI: ${ciItem.qty} / 수출: ${expItem.qty}`);
+      push(cat, `단가 일치 · ${ciItem.productCode}`,
+        approxEq(ciItem.unitPrice, expItem.unitPrice, 0.01) ? SEV.PASS : SEV.ERROR,
+        `CI: ${ciItem.unitPrice} / 수출: ${expItem.unitPrice}`);
+      push(cat, `금액 일치 · ${ciItem.productCode}`,
+        approxEq(ciItem.amount, expItem.amount, 0.5) ? SEV.PASS : SEV.ERROR,
+        `CI: ${ciItem.amount.toFixed(2)} / 수출: ${expItem.amount.toFixed(2)}`);
+    }
+  } else {
+    push(cat, '단가 일치 (CI ↔ 수출)',
+      approxEq(ci.items[0]?.unitPrice || 0, exp.unitPrice, 0.01) ? SEV.PASS : SEV.ERROR,
+      `CI: ${ci.items[0]?.unitPrice} / 수출: ${exp.unitPrice}`);
+  }
+
+  const sumCiAmt = sumArr(ci.items.map(x => x.amount));
+  push(cat, '금액(결제금액) 일치 (CI ↔ 수출)',
+    approxEq(sumCiAmt, exp.paymentAmount, 0.5) ? SEV.PASS : SEV.ERROR,
+    `CI: ${sumCiAmt.toFixed(2)} ${ci.currency} / 신고필증 결제금액: ${exp.paymentAmount.toFixed(2)} ${exp.paymentCurrency}`);
+
+  // 중량
+  push(cat, '순중량 일치 (PL ↔ 수출)',
+    approxEq(pl.totalNetWeight, exp.netWeight, 0.5) ? SEV.PASS : SEV.ERROR,
+    `PL: ${pl.totalNetWeight}kg / 수출: ${exp.netWeight}kg`);
+  push(cat, '총중량 일치 (PL ↔ 수출)',
+    approxEq(pl.totalGrossWeight, exp.grossWeight, 0.5) ? SEV.PASS : SEV.ERROR,
+    `PL: ${pl.totalGrossWeight}kg / 수출: ${exp.grossWeight}kg`);
+
+  // 포장
+  const plPltMatch = String(pl.palletInfo || '').match(/(\d+)\s*PLT/i);
+  const plPlt = plPltMatch ? Number(plPltMatch[1]) : null;
+  if (plPlt !== null) {
+    push(cat, '포장갯수(PLT) 일치',
+      plPlt === exp.packages ? SEV.PASS : SEV.ERROR,
+      `PL: ${plPlt} PLT / 수출: ${exp.packages} ${exp.packageType}`);
+  }
+
+  // 국가
+  push(cat, '원산지 ↔ CI Country of Origin',
+    countryCode(ci.origin) === exp.origin ? SEV.PASS : SEV.WARN,
+    `CI: ${ci.origin} (${countryCode(ci.origin)}) / 수출: ${exp.origin}`);
+  push(cat, '목적국 ↔ CI Destination',
+    countryCode(ci.destination || ci.portOfDischarge) === exp.destCountry ? SEV.PASS : SEV.WARN,
+    `CI: ${ci.destination || ci.portOfDischarge} / 수출: ${exp.destCountry}`);
+
+  // Incoterms
+  push(cat, '결제조건 ↔ CI Incoterms',
+    s(exp.paymentIncoterm).toUpperCase() === s(ci.incoterms).toUpperCase().split(' ')[0] ? SEV.PASS : SEV.WARN,
+    `CI: ${ci.incoterms} / 수출: ${exp.paymentIncoterm}`);
+
+  // ===== 가액 재계산 (DDP − 운임 = FOB) =====
+  if (exp.fobUsd && exp.fobKrw && exp.paymentAmount) {
+    const rate = exp.fobKrw / exp.fobUsd;
+    const freightUsd = exp.freight / rate;
+    const insuranceUsd = exp.insurance / rate;
+    const ic = s(exp.paymentIncoterm).toUpperCase();
+    let expectedFob, formula;
+    if (ic === 'DDP' || ic === 'DAP' || ic === 'DPU') {
+      expectedFob = exp.paymentAmount - freightUsd - insuranceUsd;
+      formula = `${ic} ${exp.paymentAmount} − 운임 ${freightUsd.toFixed(2)} − 보험 ${insuranceUsd.toFixed(2)} = ${expectedFob.toFixed(2)}`;
+    } else if (ic === 'CIF' || ic === 'CIP') {
+      expectedFob = exp.paymentAmount - freightUsd - insuranceUsd;
+      formula = `${ic} ${exp.paymentAmount} − 운임 ${freightUsd.toFixed(2)} − 보험 ${insuranceUsd.toFixed(2)} = ${expectedFob.toFixed(2)}`;
+    } else if (ic === 'CFR' || ic === 'CPT') {
+      expectedFob = exp.paymentAmount - freightUsd;
+      formula = `${ic} ${exp.paymentAmount} − 운임 ${freightUsd.toFixed(2)} = ${expectedFob.toFixed(2)}`;
+    } else {
+      expectedFob = exp.paymentAmount;
+      formula = `${ic} 기준 FOB = 결제금액`;
+    }
+    const ok = Math.abs(expectedFob - exp.fobUsd) < 5; // ±$5 tolerance
+    push(cat, 'Incoterm 기반 FOB 재계산',
+      ok ? SEV.PASS : SEV.ERROR,
+      `${formula} ≈ 신고 FOB ${exp.fobUsd} (환율 ${rate.toFixed(2)} KRW/USD)`);
+  }
+
+  // 적재의무기한
+  if (exp.loadingDeadline) {
+    const today = new Date();
+    const deadline = new Date(exp.loadingDeadline);
+    const days = Math.floor((deadline - today) / 86400000);
+    let sev, msg;
+    if (days < 0) { sev = SEV.ERROR; msg = `${exp.loadingDeadline} · ${-days}일 경과 → 수출신고 수리 취소 위험`; }
+    else if (days < 7) { sev = SEV.WARN; msg = `${exp.loadingDeadline} · D-${days}일 (7일 미만)`; }
+    else { sev = SEV.PASS; msg = `${exp.loadingDeadline} · D-${days}일 여유`; }
+    push(cat, '적재의무기한 유효', sev, msg);
+  }
+}
+
+function validateImport(imp, ci, pl, push) {
+  const cat = '통관 · 수입신고필증';
+  push(cat, '송품장부호 ↔ CI Invoice No.',
+    s(imp.invoiceNo) === s(ci.invoiceNo) ? SEV.PASS : SEV.ERROR,
+    `신고필증: ${imp.invoiceNo} / CI: ${ci.invoiceNo}`);
+
+  const hsValid = /^\d{4}[.-]?\d{2}[.-]?\d{0,4}$/.test(imp.hsCode);
+  push(cat, 'HS Code 형식 유효', hsValid ? SEV.PASS : SEV.ERROR, imp.hsCode || '(빈칸)');
+
+  const ciQty = sumArr(ci.items.map(x => x.qty));
+  const plQty = sumArr(pl.items.map(x => x.qty));
+  push(cat, '수량 3-way 일치 (CI = PL = 수입)',
+    ciQty === plQty && plQty === imp.qty ? SEV.PASS : SEV.ERROR,
+    `CI: ${ciQty} / PL: ${plQty} / 수입: ${imp.qty}`);
+
+  push(cat, '순중량 일치 (PL ↔ 수입)',
+    approxEq(pl.totalNetWeight, imp.netWeight, 0.5) ? SEV.PASS : SEV.ERROR,
+    `PL: ${pl.totalNetWeight} / 수입: ${imp.netWeight}`);
+  push(cat, '총중량 일치 (PL ↔ 수입)',
+    approxEq(pl.totalGrossWeight, imp.grossWeight, 0.5) ? SEV.PASS : SEV.ERROR,
+    `PL: ${pl.totalGrossWeight} / 수입: ${imp.grossWeight}`);
+
+  // 과세가격(CIF) 검증
+  if (imp.cifKrw && imp.cifUsd) {
+    const rate = imp.cifKrw / imp.cifUsd;
+    const freightUsd = imp.freight / rate;
+    const insuranceUsd = imp.insurance / rate;
+    const ic = s(imp.paymentIncoterm).toUpperCase();
+    let expectedCif;
+    if (ic === 'FOB') expectedCif = imp.paymentAmount + freightUsd + insuranceUsd;
+    else if (ic === 'CFR' || ic === 'CPT') expectedCif = imp.paymentAmount + insuranceUsd;
+    else if (ic === 'CIF' || ic === 'CIP') expectedCif = imp.paymentAmount;
+    else expectedCif = imp.paymentAmount;
+    const ok = Math.abs(expectedCif - imp.cifUsd) < 5;
+    push(cat, 'Incoterm 기반 CIF 재계산',
+      ok ? SEV.PASS : SEV.ERROR,
+      `${ic} ${imp.paymentAmount} + 운임 ${freightUsd.toFixed(2)} + 보험 ${insuranceUsd.toFixed(2)} = ${expectedCif.toFixed(2)} ≈ 신고 CIF ${imp.cifUsd}`);
+  }
+
+  // 부가세 검증
+  if (imp.cifKrw && imp.customsDuty !== undefined && imp.vat !== undefined) {
+    const expectedVat = Math.round((imp.cifKrw + imp.customsDuty) * 0.1);
+    push(cat, '부가세 계산 (CIF + 관세) × 10%',
+      approxEq(expectedVat, imp.vat, 100) ? SEV.PASS : SEV.WARN,
+      `예상: ${expectedVat.toLocaleString()} / 신고: ${imp.vat.toLocaleString()}`);
+  }
+}
+
+/* ============================================================
+   STATE
+============================================================ */
+const state = {
+  scenarioKey: 'clean',
+  data: buildClean(),
+  uploads: { xlsx: null, exp: null, imp: null }, // filenames
+  lastMessage: null,
+  externalAnomalies: [],
+};
+
+function setPath(obj, path, value) {
+  const parts = path.split('.');
+  let o = obj;
+  for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]];
+  o[parts[parts.length - 1]] = value;
+}
+
+function loadScenario(key) {
+  state.scenarioKey = key;
+  state.data = SCENARIOS[key].build();
+  state.uploads = { xlsx: null, exp: null, imp: null };
+  state.lastMessage = null;
+  state.externalAnomalies = [];
+  fullRender();
+}
+function resetScenario() {
+  if (state.scenarioKey && SCENARIOS[state.scenarioKey]) {
+    state.data = SCENARIOS[state.scenarioKey].build();
+  }
+  state.uploads = { xlsx: null, exp: null, imp: null };
+  state.lastMessage = null;
+  state.externalAnomalies = [];
+  fullRender();
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  state.lastMessage = { type: 'loading', text: `${file.name} 처리 중…` };
+  renderUploadStatus();
+  const name = file.name.toLowerCase();
+  try {
+    if (name.endsWith('.xlsx') || name.endsWith('.xls') || name.endsWith('.xlsm')) {
+      const buf = await file.arrayBuffer();
+      const parsed = parseWorkbook(buf);
+      state.data.ci = parsed.ci;
+      state.data.pl = parsed.pl;
+      state.externalAnomalies = parsed.meta.anomalies || [];
+      state.uploads.xlsx = file.name;
+      state.lastMessage = { type: 'success', text: `xlsx 파싱 완료 — CI: "${parsed.meta.ciSheet}" · PL: "${parsed.meta.plSheet}"` };
+      state.scenarioKey = '';
+    } else if (name.endsWith('.pdf')) {
+      const result = await handlePdfFile(file);
+      if (result.type === '수출') {
+        state.data.exp = result.data;
+        state.uploads.exp = file.name;
+        state.lastMessage = { type: 'success', text: `수출신고필증 파싱 완료 — 신고번호 ${result.data.declNo}` };
+      } else {
+        state.data.imp = result.data;
+        state.uploads.imp = file.name;
+        state.lastMessage = { type: 'success', text: `수입신고필증 파싱 완료 — 신고번호 ${result.data.declNo}` };
+      }
+      state.scenarioKey = '';
+    } else {
+      throw new Error('지원하지 않는 파일 형식입니다. (.xlsx / .xls / .xlsm / .pdf)');
+    }
+    fullRender();
+  } catch (err) {
+    state.lastMessage = { type: 'error', text: `${file.name} — ${err.message || err}` };
+    renderUploadStatus();
+  }
+}
+
+/* ============================================================
+   RENDER — helpers
+============================================================ */
+function computeStats() {
+  const results = validate(state.data);
+  const extra = state.externalAnomalies.map((a) => ({ severity: a.type === 'error' ? SEV.ERROR : SEV.WARN }));
+  const all = [...results, ...extra];
+  const errors = all.filter(r => r.severity === SEV.ERROR).length;
+  const warns  = all.filter(r => r.severity === SEV.WARN).length;
+  const infos  = all.filter(r => r.severity === SEV.INFO).length;
+  const passed = all.filter(r => r.severity === SEV.PASS).length;
+  const status = errors > 0 ? 'REJECT' : warns > 0 ? 'REVIEW' : 'CLEAR';
+  return { results, total: all.length, errors, warns, infos, passed, status };
+}
+
+function inputHTML(path, value, isNumber = false, align = '') {
+  const v = esc(value ?? (isNumber ? 0 : ''));
+  const alignCls = align ? ' ' + align : '';
+  return `<input type="text" class="field${alignCls}" data-path="${path}" data-num="${isNumber ? '1' : '0'}" value="${v}" />`;
+}
+function fieldHTML(label, path, value) {
+  return `<label class="field-label"><div class="field-caption">${esc(label)}</div>${inputHTML(path, value)}</label>`;
+}
+
+/* ============================================================
+   RENDER — sections
+============================================================ */
+function renderHeader() {
+  const stats = computeStats();
+  const statusCls = stats.status.toLowerCase();
+  return `
+  <header class="container header-pad">
+    <div class="flex-between">
+      <div>
+        <div class="label-tiny">CI · PL · Export Decl · Import Decl — 4-Way Cross-Verification</div>
+        <h1 class="title">무역 CI / PL / 통관<br /><span class="italic">4-Way 자동화 검증 시뮬레이터</span></h1>
+        <p class="subtitle">xlsx(CI/PL) 와 PDF(수출/수입신고필증)를 업로드하면 4-way 교차검증이 즉시 실행됩니다. HS 보완, FOB/CIF 재계산, 적재기한 등 실무 체크 포함.</p>
+      </div>
+      <div class="flex-end">
+        <span class="stamp ${statusCls}" id="stamp">${stats.status}</span>
+        <div class="stat-line" id="stat-line">
+          ${stats.passed}/${stats.total} passed ·
+          <span class="err">${stats.errors} err</span> ·
+          <span class="warn">${stats.warns} warn</span>
+        </div>
+      </div>
+    </div>
+    ${renderUploadZone()}
+    ${renderScenarioBar()}
+  </header>`;
+}
+
+function renderUploadZone() {
+  const msg = state.lastMessage;
+  const msgHtml = msg ? `
+    <div class="dropzone-hint" style="margin-top:8px;color:${msg.type==='error'?'#B73A2F':msg.type==='success'?'#3D6E4A':'#6F6554'};">
+      ${ICON.spreadsheet} ${esc(msg.text)}
+    </div>` : `<div class="dropzone-hint">.xlsx (CI/PL) · .pdf (수출/수입신고필증) 자동 인식 · 여러 번 드롭 가능</div>`;
+
+  return `
+  <div class="dropzone" id="dropzone">
+    <input type="file" id="file-input" accept=".xlsx,.xls,.xlsm,.pdf" multiple style="display:none" />
+    <div class="dropzone-icon" id="dz-icon">${ICON.upload}</div>
+    <div class="dropzone-body">
+      <div class="field-caption" style="margin-bottom:4px;font-family:'IBM Plex Mono',monospace;letter-spacing:.2em;">MULTI-DOCUMENT UPLOAD</div>
+      <div class="dropzone-title">CI/PL(엑셀) + 수출·수입신고필증(PDF) 파일을 끌어다 놓거나 클릭</div>
+      <div id="dz-status">${msgHtml}</div>
+      ${renderSlotRow()}
+    </div>
+  </div>`;
+}
+
+function renderSlotRow() {
+  const slots = [
+    { key: 'ci_pl', label: 'CI / PL', loaded: !!state.uploads.xlsx, name: state.uploads.xlsx || 'xlsx 대기' },
+    { key: 'exp',   label: '수출신고필증', loaded: !!state.data.exp, name: state.uploads.exp || (state.data.exp ? '시나리오 데이터' : 'PDF 대기') },
+    { key: 'imp',   label: '수입신고필증', loaded: !!state.data.imp, name: state.uploads.imp || (state.data.imp ? '시나리오 데이터' : 'PDF 대기') },
+    { key: 'scen',  label: '시나리오', loaded: !!state.scenarioKey, name: state.scenarioKey ? SCENARIOS[state.scenarioKey]?.label || '사용자 입력' : '사용자 입력' },
+  ];
+  return `<div class="slot-row">${slots.map(sl => `
+    <div class="slot ${sl.loaded ? 'loaded' : ''}">
+      <span class="slot-dot"></span>
+      <span class="slot-label">${esc(sl.label)}</span>
+      <span class="slot-name">${esc(sl.name)}</span>
+    </div>`).join('')}</div>`;
+}
+
+function renderUploadStatus() {
+  const icon = document.getElementById('dz-icon');
+  const statusEl = document.getElementById('dz-status');
+  if (!icon || !statusEl) return;
+  icon.innerHTML = state.lastMessage?.type === 'loading' ? `<span class="pulse">${ICON.sparkles}</span>` : ICON.upload;
+  const msg = state.lastMessage;
+  statusEl.innerHTML = msg ? `
+    <div class="dropzone-hint" style="margin-top:8px;color:${msg.type==='error'?'#B73A2F':msg.type==='success'?'#3D6E4A':'#6F6554'};">
+      ${ICON.spreadsheet} ${esc(msg.text)}
+    </div>` : `<div class="dropzone-hint">.xlsx (CI/PL) · .pdf (수출/수입신고필증) 자동 인식</div>`;
+}
+
+function renderScenarioBar() {
+  const btns = Object.entries(SCENARIOS).map(([k, sc]) =>
+    `<button class="btn ${state.scenarioKey === k ? 'active' : ''}" data-scenario="${k}" title="${esc(sc.desc)}">${esc(sc.label)}</button>`
+  ).join('');
+  return `
+  <div class="scenario-bar">
+    <span class="scenario-label">Scenario ─</span>
+    ${btns}
+    <button class="btn" id="btn-reset">${ICON.rotate} 초기화</button>
+  </div>`;
+}
+
+function renderCI() {
+  const ci = state.data.ci;
+  const itemRows = ci.items.map((it, i) => `
+    <tr>
+      <td>${inputHTML(`ci.items.${i}.productCode`, it.productCode)}</td>
+      <td>${inputHTML(`ci.items.${i}.description`, it.description)}</td>
+      <td>${inputHTML(`ci.items.${i}.hsCode`, it.hsCode)}</td>
+      <td class="right">${inputHTML(`ci.items.${i}.qty`, it.qty, true, 'right')}</td>
+      <td>${inputHTML(`ci.items.${i}.unit`, it.unit)}</td>
+      <td class="right">${inputHTML(`ci.items.${i}.unitPrice`, it.unitPrice, true, 'right')}</td>
+      <td class="right">${inputHTML(`ci.items.${i}.amount`, it.amount, true, 'right')}</td>
+    </tr>`).join('');
+  return `
+  <section class="paper">
+    <div class="paper-header">
+      <div class="paper-title"><span style="color:#B73A2F">${ICON.file}</span><h2>Commercial Invoice</h2></div>
+      <span class="paper-meta">CI · 상업송장</span>
+    </div>
+    <div class="fields-grid">
+      ${fieldHTML('Invoice No.',        'ci.invoiceNo',       ci.invoiceNo)}
+      ${fieldHTML('Invoice Date',       'ci.invoiceDate',     ci.invoiceDate)}
+      ${fieldHTML('Shipper',            'ci.shipper',         ci.shipper)}
+      ${fieldHTML('Consignee',          'ci.consignee',       ci.consignee)}
+      ${fieldHTML('Port of Loading',    'ci.portOfLoading',   ci.portOfLoading)}
+      ${fieldHTML('Port of Discharge',  'ci.portOfDischarge', ci.portOfDischarge)}
+      ${fieldHTML('Origin',             'ci.origin',          ci.origin || '')}
+      ${fieldHTML('Destination',        'ci.destination',     ci.destination || '')}
+      ${fieldHTML('Incoterms',          'ci.incoterms',       ci.incoterms)}
+      ${fieldHTML('Currency',           'ci.currency',        ci.currency)}
+    </div>
+    <div class="items-section">
+      <div class="items-label">─ Items (${ci.items.length} lines)</div>
+      <div class="table-wrap">
+        <table class="items">
+          <thead><tr>
+            <th style="width:14%">Code</th><th>Description</th>
+            <th style="width:12%">HS</th><th style="width:9%" class="right">Qty</th>
+            <th style="width:7%">U</th><th style="width:10%" class="right">Price</th>
+            <th style="width:12%" class="right">Amount</th>
+          </tr></thead>
+          <tbody>${itemRows}</tbody>
+        </table>
+      </div>
+      <div class="totals-row">
+        <span class="total-label">Total Amount</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="font-size:12px;color:#6F6554;font-family:'IBM Plex Mono',monospace;">${esc(ci.currency)}</span>
+          <div style="width:160px;">${inputHTML('ci.totalAmount', ci.totalAmount, true, 'right')}</div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderPL() {
+  const pl = state.data.pl;
+  const itemRows = pl.items.map((it, i) => `
+    <tr>
+      <td>${inputHTML(`pl.items.${i}.productCode`, it.productCode)}</td>
+      <td class="right">${inputHTML(`pl.items.${i}.qty`, it.qty, true, 'right')}</td>
+      <td>${inputHTML(`pl.items.${i}.unit`, it.unit)}</td>
+      <td class="right">${inputHTML(`pl.items.${i}.pkgs`, it.pkgs, true, 'right')}</td>
+      <td>${inputHTML(`pl.items.${i}.pkgType`, it.pkgType)}</td>
+      <td>${inputHTML(`pl.items.${i}.lot`, it.lot || '')}</td>
+      <td class="right">${inputHTML(`pl.items.${i}.netWeight`, it.netWeight, true, 'right')}</td>
+      <td class="right">${inputHTML(`pl.items.${i}.grossWeight`, it.grossWeight, true, 'right')}</td>
+      <td class="right">${inputHTML(`pl.items.${i}.cbm`, it.cbm, true, 'right')}</td>
+    </tr>`).join('');
+  return `
+  <section class="paper">
+    <div class="paper-header">
+      <div class="paper-title"><span style="color:#B73A2F">${ICON.package}</span><h2>Packing List</h2></div>
+      <span class="paper-meta">PL · 포장명세서</span>
+    </div>
+    <div class="fields-grid">
+      ${fieldHTML('Invoice No.',       'pl.invoiceNo',       pl.invoiceNo)}
+      ${fieldHTML('Packing Date',      'pl.packingDate',     pl.packingDate)}
+      ${fieldHTML('Shipper',           'pl.shipper',         pl.shipper)}
+      ${fieldHTML('Consignee',         'pl.consignee',       pl.consignee)}
+      ${fieldHTML('Port of Loading',   'pl.portOfLoading',   pl.portOfLoading)}
+      ${fieldHTML('Port of Discharge', 'pl.portOfDischarge', pl.portOfDischarge)}
+      ${fieldHTML('Vessel / Flight',   'pl.vessel',          pl.vessel)}
+      ${fieldHTML('Pallet Info',       'pl.palletInfo',      pl.palletInfo || '')}
+    </div>
+    <div class="items-section">
+      <div class="items-label">─ Items (${pl.items.length} rows)</div>
+      <div class="table-wrap">
+        <table class="items">
+          <thead><tr>
+            <th>Code</th><th class="right">Qty</th><th>U</th>
+            <th class="right">Pkgs</th><th>Type</th><th>LOT</th>
+            <th class="right">N.W.</th><th class="right">G.W.</th><th class="right">CBM</th>
+          </tr></thead>
+          <tbody>${itemRows}</tbody>
+        </table>
+      </div>
+      <div class="totals-grid">
+        ${[
+          { label: 'Total Pkgs',  path: 'pl.totalPkgs',        value: pl.totalPkgs },
+          { label: 'Total N.W.',  path: 'pl.totalNetWeight',   value: pl.totalNetWeight, suf: 'kg' },
+          { label: 'Total G.W.',  path: 'pl.totalGrossWeight', value: pl.totalGrossWeight, suf: 'kg' },
+          { label: 'Total CBM',   path: 'pl.totalCbm',         value: pl.totalCbm },
+        ].map(t => `
+          <div>
+            <div class="total-label">${t.label}</div>
+            <div class="total-value">
+              ${inputHTML(t.path, t.value, true, 'right')}
+              ${t.suf ? `<span class="suf">${t.suf}</span>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderExportDecl() {
+  const exp = state.data.exp;
+  if (!exp) {
+    return `
+    <div class="decl-empty" id="empty-exp">
+      <span class="decl-empty-icon">${ICON.stamp}</span>
+      <div><b style="color:#1E3A5F;font-family:'Fraunces',serif;font-size:14px;font-weight:600;">수출신고필증 대기 중</b><br>
+      <span style="opacity:0.7;">수출신고필증 PDF를 드롭하거나 클릭해 업로드 — 자동 파싱됩니다</span></div>
+    </div>`;
+  }
+  return `
+  <section class="paper customs-paper">
+    <div class="paper-header">
+      <div class="paper-title"><span style="color:#1E3A5F">${ICON.stamp}</span><h2>수출신고필증</h2></div>
+      <span class="paper-meta">관세청 · KOREA CUSTOMS SERVICE · EXPORT DECLARATION</span>
+    </div>
+    <div class="fields-grid-3">
+      ${fieldHTML('신고번호',        'exp.declNo',         exp.declNo)}
+      ${fieldHTML('신고일자',        'exp.declDate',       exp.declDate)}
+      ${fieldHTML('신고수리일자',    'exp.processDate',    exp.processDate)}
+      ${fieldHTML('수출화주',        'exp.shipper',        exp.shipper || '')}
+      ${fieldHTML('제조자',          'exp.manufacturer',   exp.manufacturer || '')}
+      ${fieldHTML('구매자',          'exp.buyer',          exp.buyer || '')}
+      ${fieldHTML('송품장부호',      'exp.invoiceNo',      exp.invoiceNo)}
+      ${fieldHTML('세번부호 (HS)',   'exp.hsCode',         exp.hsCode)}
+      ${fieldHTML('원산지',          'exp.origin',         exp.origin)}
+      ${fieldHTML('목적국',          'exp.destCountry',    exp.destCountry || '')}
+      ${fieldHTML('적재항',          'exp.portOfLoading',  exp.portOfLoading || '')}
+      ${fieldHTML('적재의무기한',    'exp.loadingDeadline', exp.loadingDeadline || '')}
+    </div>
+    <div class="items-section">
+      <div class="items-label">─ 품명/규격</div>
+      <div class="fields-grid-3">
+        ${fieldHTML('품명',     'exp.productName',  exp.productName || '')}
+        ${fieldHTML('거래품명', 'exp.tradeName',    exp.tradeName || '')}
+        ${fieldHTML('규격코드', 'exp.productCode',  exp.productCode || '')}
+      </div>
+    </div>
+    ${exp.items && exp.items.length > 1 ? `
+    <div class="items-section">
+      <div class="items-label">─ 품목 (${exp.items.length}개 · 갑지+을지 다품목)</div>
+      <div class="table-wrap">
+        <table class="items">
+          <thead><tr>
+            <th style="width:6%">No.</th>
+            <th style="width:18%">Product Code</th>
+            <th style="width:15%" class="right">Qty</th>
+            <th style="width:8%">U</th>
+            <th style="width:15%" class="right">Unit Price USD</th>
+            <th style="width:18%" class="right">Amount USD</th>
+          </tr></thead>
+          <tbody>
+            ${exp.items.map((it, i) => `
+              <tr>
+                <td>${inputHTML(`exp.items.${i}.no`, it.no, true)}</td>
+                <td>${inputHTML(`exp.items.${i}.productCode`, it.productCode)}</td>
+                <td class="right">${inputHTML(`exp.items.${i}.qty`, it.qty, true, 'right')}</td>
+                <td>${inputHTML(`exp.items.${i}.unit`, it.unit)}</td>
+                <td class="right">${inputHTML(`exp.items.${i}.unitPrice`, it.unitPrice, true, 'right')}</td>
+                <td class="right">${inputHTML(`exp.items.${i}.amount`, it.amount, true, 'right')}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>` : ''}
+    <div class="items-section">
+      <div class="items-label">─ ${exp.items && exp.items.length > 1 ? '합계 / 중량 / 가액' : '수량/가액/중량'}</div>
+      <div class="totals-grid">
+        <div><div class="total-label">${exp.items && exp.items.length > 1 ? '총수량(합산)' : '수량'}</div><div class="total-value">${inputHTML('exp.qty', exp.qty, true, 'right')}<span class="suf">${esc(exp.unit || 'PC')}</span></div></div>
+        <div><div class="total-label">${exp.items && exp.items.length > 1 ? '단가(첫행)' : '단가 USD'}</div><div class="total-value">${inputHTML('exp.unitPrice', exp.unitPrice, true, 'right')}</div></div>
+        <div><div class="total-label">${exp.items && exp.items.length > 1 ? '금액(합산)' : '금액 USD'}</div><div class="total-value">${inputHTML('exp.amount', exp.amount, true, 'right')}</div></div>
+        <div><div class="total-label">결제금액</div><div class="total-value">${inputHTML('exp.paymentAmount', exp.paymentAmount, true, 'right')}<span class="suf">${esc(exp.paymentIncoterm || '')}</span></div></div>
+        <div><div class="total-label">순중량</div><div class="total-value">${inputHTML('exp.netWeight', exp.netWeight, true, 'right')}<span class="suf">kg</span></div></div>
+        <div><div class="total-label">총중량</div><div class="total-value">${inputHTML('exp.grossWeight', exp.grossWeight, true, 'right')}<span class="suf">kg</span></div></div>
+        <div><div class="total-label">포장갯수</div><div class="total-value">${inputHTML('exp.packages', exp.packages, true, 'right')}<span class="suf">${esc(exp.packageType || 'GT')}</span></div></div>
+        <div><div class="total-label">운임 ￦</div><div class="total-value">${inputHTML('exp.freight', exp.freight, true, 'right')}</div></div>
+        <div><div class="total-label">보험료 ￦</div><div class="total-value">${inputHTML('exp.insurance', exp.insurance, true, 'right')}</div></div>
+        <div><div class="total-label">FOB USD</div><div class="total-value">${inputHTML('exp.fobUsd', exp.fobUsd, true, 'right')}</div></div>
+        <div><div class="total-label">FOB ￦</div><div class="total-value">${inputHTML('exp.fobKrw', exp.fobKrw, true, 'right')}</div></div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderImportDecl() {
+  const imp = state.data.imp;
+  if (!imp) {
+    return `
+    <div class="decl-empty" id="empty-imp">
+      <span class="decl-empty-icon">${ICON.stamp}</span>
+      <div><b style="color:#1E3A5F;font-family:'Fraunces',serif;font-size:14px;font-weight:600;">수입신고필증 대기 중</b><br>
+      <span style="opacity:0.7;">수입신고필증 PDF 를 드롭하거나 클릭해 업로드</span></div>
+    </div>`;
+  }
+  return `
+  <section class="paper customs-paper">
+    <div class="paper-header">
+      <div class="paper-title"><span style="color:#1E3A5F">${ICON.stamp}</span><h2>수입신고필증</h2></div>
+      <span class="paper-meta">관세청 · KOREA CUSTOMS SERVICE · IMPORT DECLARATION</span>
+    </div>
+    <div class="fields-grid-3">
+      ${fieldHTML('신고번호',      'imp.declNo',        imp.declNo)}
+      ${fieldHTML('신고일자',      'imp.declDate',      imp.declDate)}
+      ${fieldHTML('신고수리일자',  'imp.processDate',   imp.processDate)}
+      ${fieldHTML('수입자',        'imp.importer',      imp.importer || '')}
+      ${fieldHTML('납세의무자',    'imp.taxPayer',      imp.taxPayer || '')}
+      ${fieldHTML('해외거래처',    'imp.supplier',      imp.supplier || '')}
+      ${fieldHTML('송품장부호',    'imp.invoiceNo',     imp.invoiceNo)}
+      ${fieldHTML('B/L(AWB)번호',  'imp.blNo',          imp.blNo || '')}
+      ${fieldHTML('세번부호 (HS)', 'imp.hsCode',        imp.hsCode)}
+      ${fieldHTML('원산지',        'imp.origin',        imp.origin)}
+      ${fieldHTML('공급국',        'imp.fromCountry',   imp.fromCountry || '')}
+      ${fieldHTML('입항지',        'imp.portOfEntry',   imp.portOfEntry || '')}
+    </div>
+    <div class="items-section">
+      <div class="items-label">─ 수량/가액/중량/세금</div>
+      <div class="totals-grid">
+        <div><div class="total-label">수량</div><div class="total-value">${inputHTML('imp.qty', imp.qty, true, 'right')}<span class="suf">${esc(imp.unit || 'PC')}</span></div></div>
+        <div><div class="total-label">단가 USD</div><div class="total-value">${inputHTML('imp.unitPrice', imp.unitPrice, true, 'right')}</div></div>
+        <div><div class="total-label">금액 USD</div><div class="total-value">${inputHTML('imp.amount', imp.amount, true, 'right')}</div></div>
+        <div><div class="total-label">결제금액</div><div class="total-value">${inputHTML('imp.paymentAmount', imp.paymentAmount, true, 'right')}<span class="suf">${esc(imp.paymentIncoterm || '')}</span></div></div>
+        <div><div class="total-label">순중량</div><div class="total-value">${inputHTML('imp.netWeight', imp.netWeight, true, 'right')}<span class="suf">kg</span></div></div>
+        <div><div class="total-label">총중량</div><div class="total-value">${inputHTML('imp.grossWeight', imp.grossWeight, true, 'right')}<span class="suf">kg</span></div></div>
+        <div><div class="total-label">포장갯수</div><div class="total-value">${inputHTML('imp.packages', imp.packages, true, 'right')}<span class="suf">${esc(imp.packageType || 'GT')}</span></div></div>
+        <div><div class="total-label">운임 ￦</div><div class="total-value">${inputHTML('imp.freight', imp.freight, true, 'right')}</div></div>
+        <div><div class="total-label">보험료 ￦</div><div class="total-value">${inputHTML('imp.insurance', imp.insurance, true, 'right')}</div></div>
+        <div><div class="total-label">CIF USD</div><div class="total-value">${inputHTML('imp.cifUsd', imp.cifUsd || 0, true, 'right')}</div></div>
+        <div><div class="total-label">CIF ￦</div><div class="total-value">${inputHTML('imp.cifKrw', imp.cifKrw || 0, true, 'right')}</div></div>
+        <div><div class="total-label">관세 ￦</div><div class="total-value">${inputHTML('imp.customsDuty', imp.customsDuty || 0, true, 'right')}</div></div>
+        <div><div class="total-label">부가세 ￦</div><div class="total-value">${inputHTML('imp.vat', imp.vat || 0, true, 'right')}</div></div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderValidation() {
+  const stats = computeStats();
+  const grouped = {};
+  for (const r of stats.results) (grouped[r.category] = grouped[r.category] || []).push(r);
+
+  const statCardHTML = (label, value, color, icon) => `
+    <div class="stat-card">
+      <div class="stat-card-label"><span style="color:${color}">${icon}</span>${label}</div>
+      <div class="stat-card-value" style="color:${color}">${String(value).padStart(2, '0')}</div>
+    </div>`;
+
+  const checkRowHTML = (r) => {
+    const cls = r.severity === SEV.PASS ? 'pass' : r.severity === SEV.WARN ? 'warn' : r.severity === SEV.INFO ? 'info' : 'fail';
+    const icon = r.severity === SEV.PASS ? ICON.check : r.severity === SEV.WARN ? ICON.warning : r.severity === SEV.INFO ? ICON.info : ICON.x;
+    const badge = r.severity === SEV.PASS ? 'PASS' : r.severity === SEV.WARN ? 'WARN' : r.severity === SEV.INFO ? 'INFO' : 'FAIL';
+    return `
+      <li class="check-item ${cls}">
+        <span class="${cls}" style="margin-top:2px;">${icon}</span>
+        <div class="check-body">
+          <div class="check-title">${esc(r.title)}</div>
+          <div class="check-detail">${esc(r.detail)}</div>
+        </div>
+        <span class="check-badge ${cls}">${badge}</span>
+      </li>`;
+  };
+
+  const groupsHTML = Object.entries(grouped).map(([cat, items]) => {
+    const icon = cat === '헤더' ? ICON.building :
+                 cat === '합계' ? ICON.scale13 :
+                 cat.startsWith('통관') ? ICON.stamp13 :
+                 cat.startsWith('품목') ? ICON.pkg13 : ICON.ship;
+    const passed = items.filter(i => i.severity === SEV.PASS).length;
+    return `
+      <div class="category">
+        <div class="category-head">
+          <span style="color:${cat.startsWith('통관') ? '#1E3A5F' : '#8A7B5E'}">${icon}</span>
+          <h3 class="category-name">${esc(cat)}</h3>
+          <span class="category-count">${passed}/${items.length}</span>
+        </div>
+        <ul class="check-list">${items.map(checkRowHTML).join('')}</ul>
+      </div>`;
+  }).join('');
+
+  const anomalyHTML = state.externalAnomalies.length === 0 ? '' : `
+    <div class="anomaly-box">
+      <div class="anomaly-head">▲ File-level Anomalies · 파일 차원 이상</div>
+      <ul class="anomaly-list">
+        ${state.externalAnomalies.map(a => `
+          <li class="anomaly-item"><span class="fail" style="margin-top:2px;">${ICON.x}</span>
+            <div><div class="anomaly-item-title">${esc(a.title)}</div><div class="anomaly-item-detail">${esc(a.detail)}</div></div>
+          </li>`).join('')}
+      </ul>
+    </div>`;
+
+  const c = stats.status.toLowerCase();
+  const cTitle = c === 'clear' ? '4-way 교차검증 통과 — 수출입 통관 진행 가능' :
+                 c === 'review' ? '주의 경고 — 담당자/관세사 검토 후 진행 권장' :
+                 '치명적 오류 발견 — 서류 정정 후 재검증 필요';
+  const cDesc = c === 'clear' ? 'CI·PL·수출/수입신고필증이 완전 일치합니다. L/C Nego, 적재, 수입신고 등 후속 절차로 진행 가능합니다.' :
+                c === 'review' ? '경미한 불일치가 있습니다. 특히 FOB 재계산이나 환율 관련 차이는 관세사와 확인하세요.' :
+                '송품장번호·수량·HS·중량·가액 재계산 등에 오류가 있습니다. 정정 전 제출 시 수리거부, 과태료, 수입 지연 위험이 있습니다.';
+
+  return `
+  <section class="container result-section">
+    <div class="paper">
+      <div class="paper-header">
+        <div class="paper-title">
+          <span style="color:#B73A2F">${ICON.scale}</span>
+          <h2>Verification Result</h2>
+          <span style="font-size:14px;color:#6F6554;font-family:'Fraunces',serif;font-style:italic;margin-left:8px;">/ 4-Way 검증 결과</span>
+        </div>
+        <span class="paper-meta">Auto-generated · Real-time</span>
+      </div>
+      <div class="stat-cards">
+        ${statCardHTML('Total Checks', stats.total,  '#1A1412', ICON.hash)}
+        ${statCardHTML('Passed',       stats.passed, '#3D6E4A', ICON.check)}
+        ${statCardHTML('Warnings',     stats.warns,  '#B8821E', ICON.warning)}
+        ${statCardHTML('Errors',       stats.errors, '#B73A2F', ICON.x)}
+      </div>
+      ${anomalyHTML}
+      ${groupsHTML}
+      <div class="conclusion ${c}">
+        <span style="color:currentColor;">${ICON.anchor}</span>
+        <div>
+          <div class="conclusion-title">${esc(cTitle)}</div>
+          <div class="conclusion-desc">${esc(cDesc)}</div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderFooter() {
+  return `<footer class="page-foot">— END OF DOCUMENT — · Client-side parsing · SheetJS + PDF.js · 4-Way Validation Prototype</footer>`;
+}
+
+function renderApp() {
+  return `
+    ${renderHeader()}
+    <main class="container">
+      <div class="ci-pl-grid">
+        ${renderCI()}
+        ${renderPL()}
+      </div>
+      <div class="customs-stack">
+        ${renderExportDecl()}
+        ${renderImportDecl()}
+      </div>
+    </main>
+    <div id="validation-wrap">${renderValidation()}</div>
+    ${renderFooter()}`;
+}
+
+/* ============================================================
+   RENDER — commit + events
+============================================================ */
+function softRenderValidation() {
+  const wrap = document.getElementById('validation-wrap');
+  if (wrap) wrap.innerHTML = renderValidation();
+  const stats = computeStats();
+  const stamp = document.getElementById('stamp');
+  if (stamp) {
+    stamp.className = `stamp ${stats.status.toLowerCase()}`;
+    stamp.textContent = stats.status;
+  }
+  const line = document.getElementById('stat-line');
+  if (line) {
+    line.innerHTML = `${stats.passed}/${stats.total} passed ·
+      <span class="err">${stats.errors} err</span> ·
+      <span class="warn">${stats.warns} warn</span>`;
+  }
+}
+
+function fullRender() {
+  document.getElementById('app').innerHTML = renderApp();
+  bindGlobalEvents();
+}
+
+function bindGlobalEvents() {
+  document.querySelectorAll('[data-scenario]').forEach(el => {
+    el.addEventListener('click', () => loadScenario(el.dataset.scenario));
+  });
+  document.getElementById('btn-reset')?.addEventListener('click', resetScenario);
+
+  const dz = document.getElementById('dropzone');
+  const fi = document.getElementById('file-input');
+  if (dz && fi) {
+    dz.addEventListener('click', () => fi.click());
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      const files = Array.from(e.dataTransfer.files || []);
+      for (const f of files) await handleFile(f);
+    });
+    fi.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      for (const f of files) await handleFile(f);
+      e.target.value = '';
+    });
+  }
+
+  // 빈 신고필증 placeholder 도 클릭하면 파일 업로드 열기
+  ['empty-exp', 'empty-imp'].forEach(id => {
+    document.getElementById(id)?.addEventListener('click', () => document.getElementById('file-input')?.click());
+  });
+
+  document.getElementById('app').addEventListener('input', (e) => {
+    const t = e.target;
+    const path = t.dataset?.path;
+    if (!path) return;
+    const isNum = t.dataset.num === '1';
+    let v = t.value;
+    if (isNum) v = v === '' ? 0 : (isNaN(Number(v)) ? v : Number(v));
+    setPath(state.data, path, v);
+    softRenderValidation();
+  });
+}
+
+document.addEventListener('DOMContentLoaded', fullRender);
+</script>
+</body>
+</html>
